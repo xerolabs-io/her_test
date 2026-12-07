@@ -16,6 +16,7 @@ from app.routes import router as apiRouter
 from app.core import limiter
 from app.db import get_db, init_db
 from app.firebase import init_firebase
+import firebase_admin
 
 # BASE_DIR = Path(__file__).resolve().parent.parent
 # STATIC_DIR = BASE_DIR / "static"
@@ -63,6 +64,7 @@ def health(db: Session = Depends(get_db)):
         "status": "ok",
         "database": "connected",
         "app": settings.APP_NAME,
+        "firebase": "initialized" if firebase_admin._apps else "not_initialized",
         "version": settings.APP_VERSION,
         "environment": settings.APP_ENV,
     }

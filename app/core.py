@@ -28,9 +28,7 @@ class Settings(BaseSettings):
     CORS_ORIGINS: list[str] = ["http://127.0.0.1:8000", "http://localhost:8000"]
 
     # for custom google_cloud console auth
-    GOOGLE_CLIENT_ID: str = (
-        "171857551592-dvelbjm3p0ativ2vd8iquop0c7m4jvqm.apps.googleusercontent.com"
-    )
+    GOOGLE_CLIENT_ID: str = Field(min_length=10)
 
     # Firebase admin auth details
     SERVICE_ACCOUNT_KEY_PATH: str = Field(
@@ -39,10 +37,7 @@ class Settings(BaseSettings):
     )
 
     # secret key
-    SESSION_SECRET: str = Field(
-        default="W9pnzV1DZsJFe2xqJPGhy5DirDasVjYT3Mx4nqMY7S2MLNXgtbPyLteT9bcu5Gcc",
-        min_length=32,
-    )
+    SESSION_SECRET: str = Field(min_length=32)
 
     # session expires time
     SESSION_EXPIRE_SECONDS: int = 86400  # 24 hours

@@ -1,0 +1,534 @@
+import math
+from typing import Literal
+
+import jwt
+from datetime import datetime, timedelta, timezone
+from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
+from sqlalchemy import select, func
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import Session, joinedload, selectinload
+
+from app.core import limiter, parse_student_id, settings, get_current_user, STUDENT_EMAIL_REGEX
+from app.db import get_db
+from app.model import (mailingList, userProfileList, blogList, tagList,
+                       verticalList)
+from app.schema import (mailCreate, mailResponse, loginResponse, authRequest, userProfile,
+                        blogCreate, blogDetailResponse, blogSummaryResponse, paginatedBlogResponse, blogAuthor,
+                        verticalCreate, verticalResponse)
+
+from firebase_admin import auth, credentials
+
+from google.oauth2 import id_token as google_id_token
+from google.auth.transport import requests as google_requests
+
+router = APIRouter(prefix="/api", tags=["mail", "auth", "login"])
+
+@router.post(
+    "/mail",
+    response_model=mailResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+@limiter.limit("10/minute") # limit the request to 10 per minute from a single ip
+def register_mail(
+        request: Request,
+        payload: mailCreate,
+        db: Session = Depends(get_db)
+):
+    existing_mail = db.execute(
+        select(mailingList).where(mailingList.email == payload.email)
+    ).scalar_one_or_none()
+
+    if existing_mail:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Email already registered"
+        )
+
+    record = mailingList(email=payload.email)
+    db.add(record)
+
+    try:
+        db.commit()
+        db.refresh(record)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Email already registered"
+        )
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Something went wrong. Please try again later."
+        )
+
+    return mailResponse(
+        id=record.id,
+        email=record.email,
+        created_at=record.created_at,
+        message="Email Registered Successfully",
+    )
+
+# Test route for testing functions and features(temporary)
+@router.get(
+    "/test"
+)
+def get_test():
+    res = parse_student_id("B226045")
+    return {
+        "data": res
+    }
+
+@router.post("/auth/login",
+             response_model=loginResponse, status_code=status.HTTP_201_CREATED)
+@limiter.limit("10/minute")
+def login_google(
+        request: Request,
+        payload: authRequest,
+        db: Session = Depends(get_db)):
+
+    #verify the token received in payload from frontend
+    try:
+        info = google_id_token.verify_oauth2_token(
+            payload.id_token,
+            google_requests.Request(),
+            settings.GOOGLE_CLIENT_ID
+        )
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired Google token.",
+        )
+    # check if email is verified
+    if not info.get("email_verified", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Google account email is not verified.",
+        )
+
+    # regex verification
+    email = info.get("email", "").strip().lower()
+    if not STUDENT_EMAIL_REGEX.match(email):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access restricted: You must sign in using an official IIIT-Bh student email (bXXXXXX@iiit-bh.ac.in).",
+        )
+
+    # create/get user
+    try:
+        fb_user = auth.get_user_by_email(email)
+    except auth.UserNotFoundError:
+        fb_user = auth.create_user(
+            email=email,
+            email_verified=True,
+            display_name=info.get("name")
+        )
+
+    student_id = email.split("@")[0].upper()
+    profile = {
+        "id": fb_user.uid,
+        "name": fb_user.display_name,
+        "email": email,
+        "student_id": student_id
+    }
+
+    record = db.execute(
+        select(userProfileList).where(userProfileList.id == fb_user.uid)
+    ).scalar_one_or_none()
+
+    if record is None:
+        record = userProfileList(
+            id=fb_user.uid,
+            name=fb_user.display_name,
+            email=email,
+            student_id=student_id
+        )
+        db.add(record)
+
+        try:
+            db.commit()
+            db.refresh(record)
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="User already registered"
+            )
+        except SQLAlchemyError:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Something went wrong. Please try again later."
+            )
+
+    # issue the jwt
+    session_jwt = jwt.encode(
+        {
+            **profile,
+            "exp": datetime.now(timezone.utc) + timedelta(seconds=settings.SESSION_EXPIRE_SECONDS)
+        },
+        settings.SESSION_SECRET,
+        algorithm="HS256"
+    )
+
+    return loginResponse(
+        access_token=session_jwt,
+        expires_in=settings.SESSION_EXPIRE_SECONDS,
+        user=userProfile.model_validate(record)
+    )
+
+# route : blog create
+@router.post(
+    "/blogs",
+    response_model=blogDetailResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+@limiter.limit("10/hour")
+def create_blog(
+        request: Request,
+        payload: blogCreate,
+        current_user: dict = Depends(get_current_user),
+        db: Session = Depends(get_db)
+):
+    # verification of the user
+    author_id = current_user.get("id")
+    if not author_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid session payload."
+        )
+
+    author = db.execute(
+        select(userProfileList).where(userProfileList.id == author_id)
+    ).scalar_one_or_none()
+
+    if author is None:
+        raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="User not found."
+        )
+
+    # validate all the requested tag
+    requested_lower = [t.lower() for t in payload.tags]
+    found_tags = (
+        db.execute(
+            select(tagList).where(func.lower(tagList).in_(requested_lower))
+        ).scalars()
+        .all()
+    )
+
+    found_lower = {tag.name.lower() for tag in found_tags}
+    missing_tags = [t for t in payload.tags if t.lower() not in found_lower]
+
+    if missing_tags:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unknown tag(s): {', '.join(missing_tags)}",
+        )
+
+    # convert the http url links into strings
+    image_urls = [str(url) for url in payload.images] if payload.images else None
+
+    record = blogList(
+        title=payload.title,
+        article=payload.article,
+        images=image_urls,
+        author_id=author.id,
+        tags=list(found_tags)
+    )
+
+    db.add(record)
+
+    try:
+        db.commit()
+        db.refresh(record)
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to publish blog. Please try again later.",
+        )
+
+    return blogDetailResponse.model_validate(record)
+
+@router.get(
+    "/blogs/{blog_id}",
+    response_model=blogDetailResponse,
+    status_code=status.HTTP_200_OK,
+)
+@limiter.limit("60/minute")
+def get_blog_by_id(
+        request: Request,
+        blog_id: int,
+        # current_user: dict = Depends(get_current_user), un-comment it to add route protection
+        db: Session = Depends(get_db),
+):
+    if blog_id < 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid blog id."
+        )
+
+    db_query = (
+        select(blogList).options(
+            joinedload(blogList.author),
+            selectinload(blogList.tags)
+        ).where(blogList.id == blog_id)
+    )
+
+    try:
+        record = db.execute(db_query).scalar_one_or_none()
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to fetch blog. Please try again later.",
+        )
+
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Blog not found."
+        )
+
+    return blogDetailResponse.model_validate(record)
+
+@router.get(
+    "/blogs",
+    response_model=blogSummaryResponse,
+    status_code=status.HTTP_200_OK,
+)
+@limiter.limit("10/minute")
+def list_blogs(
+        request: Request,
+        t: list[str] | None = Query(default=None, description="Filter by tag names."),
+        v: list[str] | None = Query(default=None, description="Filter by vertical id."),
+        author_id: str | None = Query(default=None, min_length=1, max_length=128),
+        match: Literal["any", "all"] = Query(
+            default="any",
+            description="Match 'any' (OR) or 'all' (AND) when multiple tags are provided"
+        ),
+        page: int = Query(default=1, ge=1),
+        limit: int = Query(default=10, ge=1, le=50),
+        db: Session = Depends(get_db),
+):
+    filters = []
+
+    if author_id is not None:
+        filters.append(blogList.author_id == author_id.strip())
+
+    if v is not None:
+        filters.append(blogList.tags.any(tagList.verticals.any(verticalList.id == v)))
+
+    if t:
+        cleaned_tags = list(
+            dict.fromkeys(tag.strip().lower() for tag in t if tag.strip())
+        )
+        if cleaned_tags:
+            if match == "all":
+                for tag_name in cleaned_tags:
+                    filters.append(blogList.tags.any(func.lower(tagList.name) == tag_name))
+            else:
+                filters.append(blogList.tags.any(func.lower(tagList.name).in_(cleaned_tags)))
+
+    try:
+        db_query = (
+            select(func.count(blogList.id)).where(*filters)
+        )
+
+        total = db.execute(db_query).scalar_one()
+
+        total_pages = math.ceil(total / limit) if total > 0 else 0
+        offset = (page - 1) * limit
+
+        # handler if user enters more than expected pages
+        if total == 0 or offset >= total:
+            return paginatedBlogResponse(
+                items=[],
+                total=total,
+                page=page,
+                limit=limit,
+                total_pages=total_pages,
+                has_next=False,
+            )
+
+        # fetch current page
+        data_query = (
+            select(blogList).options(
+                joinedload(blogList.author),
+            ).where(*filters)
+            .order_by(blogList.created_at.desc(),blogList.id.desc())
+            .offset(offset)
+            .limit(limit)
+        )
+
+        blogs = db.execute(data_query).scalars().all()
+
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to fetch blogs. Please try again later.",
+        )
+
+    items = [
+        blogSummaryResponse(
+            id=b.id,
+            title=b.title,
+            image=b.images[0] if b.images else None,
+            tags=[tag.name for tag in b.tags],
+            author=blogAuthor.model_validate(b.author),
+            created_at=b.created_at
+        )
+        for b in blogs
+    ]
+
+    return paginatedBlogResponse(
+        items=items,
+        total=total,
+        page=page,
+        limit=limit,
+        total_pages=total_pages,
+        has_next=page < total_pages
+    )
+
+@router.get(
+    "/auth/me",
+    response_model=userProfile,
+    status_code=status.HTTP_200_OK,
+)
+@limiter.limit("60/minute")
+def get_my_profile(
+        request: Request,
+        current_user: dict = Depends(get_current_user),
+        db: Session = Depends(get_db),
+):
+    user_id = current_user.get("id")
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+        )
+    try:
+        record = db.execute(
+            select(userProfileList).where(userProfileList.id == user_id)
+        ).scalar_one_or_none()
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to fetch user profile. Please try again later.",
+        )
+
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User profile not found."
+        )
+
+    return userProfile.model_validate(record)
+
+@router.post(
+    "/verticals",
+    response_model=verticalResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+@limiter.limit("10/hour")
+def create_vertical(
+    request: Request,
+    payload: verticalCreate,
+    current_user: dict = Depends(get_current_user),  # TODO: restrict to admin role before production
+    db: Session = Depends(get_db),
+):
+    if not current_user.get("id"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid session payload.",
+        )
+
+    # 1. Check if vertical name already exists (case-insensitive)
+    existing_vertical = db.execute(
+        select(verticalList).where(func.lower(verticalList.name) == payload.name.lower())
+    ).scalar_one_or_none()
+
+    if existing_vertical is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Vertical with this name already exists.",
+        )
+
+    # 2. If initial tags were provided, verify none already belong to another vertical
+    tag_objects: list[tagList] = []
+    if payload.tags:
+        requested_lower = [t.lower() for t in payload.tags]
+        existing_tags = (
+            db.execute(
+                select(tagList).where(func.lower(tagList.name).in_(requested_lower))
+            )
+            .scalars()
+            .all()
+        )
+        existing_map = {tag.name.lower(): tag for tag in existing_tags}
+
+        for t in payload.tags:
+            existing = existing_map.get(t.lower())
+            if existing is not None:
+                # Already exists -> reuse it so it now belongs to its old vertical(s) AND this new one
+                tag_objects.append(existing)
+            else:
+                # Brand new -> insert into tags table
+                tag_objects.append(tagList(name=t))
+
+    # 3. Create vertical (+ any initial tags) atomically
+    record = verticalList(
+        name=payload.name,
+        gradient=payload.gradient,
+        icon_name=payload.icon_name,
+        lead=payload.lead,
+        lead_profile=str(payload.lead_profile) if payload.lead_profile else None,
+        description=payload.description,
+        tags=tag_objects,
+    )
+    db.add(record)
+
+    try:
+        db.commit()
+        db.refresh(record)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Vertical or tag already exists.",
+        )
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to create vertical. Please try again later.",
+        )
+
+    return verticalResponse.model_validate(record)
+
+@router.get(
+    "/verticals",
+    response_model=list[verticalResponse],
+    status_code=status.HTTP_200_OK,
+)
+@limiter.limit("60/minute")
+def list_verticals(
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    db_query = (
+        select(verticalList)
+        .options(selectinload(verticalList.tags))
+        .order_by(verticalList.id.asc())
+    )
+
+    try:
+        verticals = db.execute(db_query).scalars().all()
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to fetch verticals. Please try again later.",
+        )
+
+    return [verticalResponse.model_validate(v) for v in verticals]

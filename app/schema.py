@@ -1,0 +1,178 @@
+from datetime import datetime
+from pydantic import BaseModel, ConfigDict, EmailStr, field_validator, Field, HttpUrl
+
+class mailCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email(cls, value: object) -> object:
+        if isinstance(value, str):
+            cleaned = value.strip().lower()
+            if len(cleaned) > 255:
+                raise ValueError("Email address too long")
+            return cleaned
+        return value
+
+class mailResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    email: EmailStr
+    created_at: datetime
+    message: str
+
+class authRequest(BaseModel):
+    id_token: str
+
+class profileLinkList(BaseModel):
+    name:str
+    link: str
+
+class userProfile(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str | None = None
+    email: str
+    student_id: str
+    desc: str | None = None
+    profile_link: list[profileLinkList] | None = None
+    tags: list[str] | None = None
+    verticals: list[str] | None = None
+    created_at: datetime
+    message: str | None = None
+
+class loginResponse(BaseModel):
+    access_token: str
+    expires_in: int
+    user: userProfile
+
+class tagResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    vertical_id: int
+
+class verticalResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    gradient: str
+    icon_name: str
+    lead: str
+    lead_profile: str | None = None
+    description: str | None = None
+    tag: list[tagResponse] = []
+
+class blogAuthor(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str | None = None
+    student_id: str | None = None
+
+class blogCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=3, max_length=250)
+    article: str = Field(min_length=10)
+    images: list[HttpUrl] | None = Field(default=None, max_length=10)
+    tags: list[str] = Field(min_length=1, max_length=10)
+
+    @field_validator("title", "article")
+    @classmethod
+    def strip_non_empty(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Field cannot be empty or whitespace")
+        return cleaned
+
+    @field_validator("tags")
+    @classmethod
+    def normalize_tags(cls, values: list[str]) -> list[str]:
+        seen: set[str] = set()
+        cleaned_tags: list[str] = []
+        for tag in values:
+            t = tag.strip()
+            key = t.lower()
+            if t and key not in seen:
+                seen.add(key)
+                cleaned_tags.append(t)
+        if not cleaned_tags:
+            raise ValueError("At least one valid tag is required")
+        return cleaned_tags
+
+class blogDetailResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    article: str
+    images: list[str] | None = None
+    tags: list[tagResponse]
+    author: blogAuthor
+    created_at: datetime
+
+class blogSummaryResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    image: str | None = None
+    tags: list[str] = []
+    author: blogAuthor
+    created_at: datetime
+
+class paginatedBlogResponse(BaseModel):
+    items: list[blogSummaryResponse]
+    total: int
+    page: int
+    limit: int
+    total_pages: int
+    has_next: bool
+
+class verticalCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=2, max_length=100)
+    gradient: str = Field(min_length=2, max_length=255)
+    icon_name: str = Field(min_length=1, max_length=100)
+    lead: str = Field(min_length=2, max_length=100)
+    lead_profile: HttpUrl | None = None
+    description: str = Field(min_length=10, max_length=5000)
+    tags: list[str] = Field(default_factory=list, max_length=30)
+
+    @field_validator("name", "gradient", "icon_name", "lead", "description")
+    @classmethod
+    def strip_required_fields(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Field cannot be empty or whitespace")
+        return cleaned
+
+    @field_validator("lead_profile")
+    @classmethod
+    def validate_lead_profile_len(cls, value: HttpUrl | None) -> HttpUrl | None:
+        if value is not None and len(str(value)) > 500:
+            raise ValueError("Lead profile URL must be at most 500 characters")
+        return value
+
+    @field_validator("tags")
+    @classmethod
+    def normalize_tags(cls, values: list[str]) -> list[str]:
+        seen: set[str] = set()
+        cleaned_tags: list[str] = []
+        for tag in values:
+            t = tag.strip()
+            if len(t) > 64:
+                raise ValueError(f"Tag '{t}' exceeds 64 characters")
+            key = t.lower()
+            if t and key not in seen:
+                seen.add(key)
+                cleaned_tags.append(t)
+        return cleaned_tags

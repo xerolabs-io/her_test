@@ -1,0 +1,155 @@
+from datetime import datetime, timezone
+from sqlalchemy import DateTime, Integer, String, func, Text, ForeignKey, JSON, Table, Column, Index
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db import Base
+
+class mailingList(Base):
+    __tablename__ = 'interested_emails'
+    id: Mapped[int] = mapped_column(
+        Integer, primary_key=True, autoincrement=True
+    )
+    email: Mapped[str] = mapped_column(
+        String(255), unique=True, index=True, nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        default=lambda : datetime.now(timezone.utc),
+        server_default=func.now(),
+        nullable=False
+    )
+
+class userProfileList(Base):
+    __tablename__ = "user_profiles"
+
+    id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    name: Mapped[str | None] = mapped_column(String(100), nullable=False)
+
+    email: Mapped[str] = mapped_column(
+        String(255), unique=True, index=True, nullable=False
+    )
+
+    student_id: Mapped[str | None] = mapped_column(String(50), nullable=False)
+
+    desc: Mapped[str | None] = mapped_column("description", Text, nullable=True)
+    profile_link: Mapped[list[dict[str, str]] | None] = mapped_column(JSON, nullable=True, default=None)
+
+    tags: Mapped[list[str] | None] = mapped_column(
+        JSON, nullable=True, default=None
+    )
+    verticals: Mapped[list[str] | None] = mapped_column(
+        JSON, nullable=True, default=None
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+    blogs: Mapped[list["blogList"]] = relationship(
+        back_populates="author", cascade="all, delete-orphan"
+    )
+
+# many-to-many relationship between blogs and tags
+blogTags = Table(
+    "blog_tags",
+    Base.metadata,
+    Column(
+        "blog_id",
+        Integer,
+        ForeignKey("blogs.id", ondelete="CASCADE"),
+        primary_key=True
+    ),
+    Column(
+        "tag_id",
+        Integer,
+        ForeignKey("tags.id", ondelete="CASCADE"),
+        primary_key=True
+    )
+)
+
+verticalTags = Table(
+    "vertical_tags",
+    Base.metadata,
+    Column(
+        "vertical_id",
+        Integer,
+        ForeignKey("verticals.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "tag_id",
+        Integer,
+        ForeignKey("tags.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+)
+
+class verticalList(Base):
+    __tablename__ = "verticals"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(100), unique=True, index=True, nullable=False)
+
+    gradient: Mapped[str] = mapped_column(String(255), nullable=False)
+    icon_name: Mapped[str] = mapped_column(String(100), nullable=False)
+
+    lead: Mapped[str] = mapped_column(String(100), nullable=False)
+    lead_profile: Mapped[str | None] = mapped_column(String(500), nullable=True, default=None)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+
+    tags: Mapped[list["tagList"]] = relationship(
+        secondary=verticalTags, back_populates="verticals"
+    )
+
+class tagList(Base):
+    __tablename__ = "tags"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+
+    verticals: Mapped[list["verticalList"]] = relationship(
+        secondary=verticalTags, back_populates="tags"
+    )
+
+    blogs: Mapped[list["blogList"]] = relationship(
+        secondary=blogTags, back_populates="tags"
+    )
+
+class blogList(Base):
+    __tablename__ = "blogs"
+    __table_args__ = (Index("ix_blogs_created_id", "created_at", "id"),
+                      Index("ix_blogs_author_created_id", "author_id", "created_at", "id")
+    )
+
+    id: Mapped[int] = mapped_column(
+        Integer, primary_key=True, autoincrement=True
+    )
+
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    article: Mapped[str] = mapped_column(Text, nullable=False)
+
+    images: Mapped[list[str] | None] = mapped_column(
+        JSON, nullable=True, default=None
+    )
+
+    author_id: Mapped[str] = mapped_column(
+        String(128),
+        ForeignKey("user_profiles.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    # add tags
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+    author: Mapped["userProfileList"] = relationship(back_populates="blogs")
+    tags: Mapped[list["tagList"]] = relationship(
+        secondary=blogTags, back_populates="blogs"
+    )

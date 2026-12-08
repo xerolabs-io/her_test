@@ -153,3 +153,18 @@ class blogList(Base):
     tags: Mapped[list["tagList"]] = relationship(
         secondary=blogTags, back_populates="blogs"
     )
+
+class announcementList(Base):
+    __tablename__ = "announcements"
+    __table_args__ = (Index("ix_announcements_date_id", "date", "id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    title: Mapped[str] = mapped_column(String(250), nullable=False)
+    desc: Mapped[str] = mapped_column("description", Text, nullable=False)
+    date: Mapped[datetime] = mapped_column(
+        DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+        nullable=False,
+    )
+    link: Mapped[str | None] = mapped_column(String(500), nullable=True, default=None)

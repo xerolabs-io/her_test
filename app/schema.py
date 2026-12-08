@@ -175,3 +175,36 @@ class verticalCreate(BaseModel):
                 seen.add(key)
                 cleaned_tags.append(t)
         return cleaned_tags
+
+class announcementCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=3, max_length=250)
+    desc: str = Field(min_length=5, max_length=5000)
+    date: datetime | None = None
+    link: HttpUrl | None = None
+
+    @field_validator("title", "desc")
+    @classmethod
+    def strip_non_empty(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Field cannot be empty or whitespace")
+        return cleaned
+
+    @field_validator("link")
+    @classmethod
+    def validate_link_len(cls, value: HttpUrl | None) -> HttpUrl | None:
+        if value is not None and len(str(value)) > 500:
+            raise ValueError("Link must be at most 500 characters")
+        return value
+
+
+class announcementResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    desc: str
+    date: datetime
+    link: str | None = None

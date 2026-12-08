@@ -11,10 +11,10 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core import limiter, parse_student_id, settings, get_current_user, STUDENT_EMAIL_REGEX
 from app.db import get_db
 from app.model import (mailingList, userProfileList, blogList, tagList,
-                       verticalList)
+                       verticalList, announcementList)
 from app.schema import (mailCreate, mailResponse, loginResponse, authRequest, userProfile,
                         blogCreate, blogDetailResponse, blogSummaryResponse, paginatedBlogResponse, blogAuthor,
-                        verticalCreate, verticalResponse)
+                        verticalCreate, verticalResponse, announcementCreate, announcementResponse)
 
 from firebase_admin import auth, credentials
 
@@ -544,3 +544,118 @@ def list_verticals(
         )
 
     return [verticalResponse.model_validate(v) for v in verticals]
+
+@router.post(
+    "/announcement",
+    response_model=announcementResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+@limiter.limit("10/hour")
+def create_announcement(
+    request: Request,
+    payload: announcementCreate,
+    current_user: dict = Depends(get_current_user),  # TODO: restrict to admin role before production
+    db: Session = Depends(get_db),
+):
+    if not current_user.get("id"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid session payload.",
+        )
+
+    record = announcementList(
+        title=payload.title,
+        desc=payload.desc,
+        date=payload.date if payload.date is not None else datetime.now(timezone.utc),
+        link=str(payload.link) if payload.link else None,
+    )
+    db.add(record)
+
+    try:
+        db.commit()
+        db.refresh(record)
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to create announcement. Please try again later.",
+        )
+
+    return announcementResponse.model_validate(record)
+
+
+@router.get(
+    "/announcement",
+    response_model=list[announcementResponse],
+    status_code=status.HTTP_200_OK,
+)
+@limiter.limit("60/minute")
+def list_announcements(
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    db_query = (
+        select(announcementList)
+        .order_by(announcementList.date.desc(), announcementList.id.desc())
+    )
+
+    try:
+        records = db.execute(db_query).scalars().all()
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to fetch announcements. Please try again later.",
+        )
+
+    return [announcementResponse.model_validate(r) for r in records]
+
+@router.delete(
+    "/announcement/{announcement_id}",
+    status_code=status.HTTP_200_OK,
+)
+@limiter.limit("20/hour")
+def delete_announcement(
+    request: Request,
+    announcement_id: int,
+    current_user: dict = Depends(get_current_user),  # TODO: restrict to admin role before production
+    db: Session = Depends(get_db),
+):
+    if not current_user.get("id"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid session payload.",
+        )
+
+    if announcement_id <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid announcement id.",
+        )
+
+    try:
+        record = db.execute(
+            select(announcementList).where(announcementList.id == announcement_id)
+        ).scalar_one_or_none()
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to fetch announcement. Please try again later.",
+        )
+
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Announcement not found.",
+        )
+
+    try:
+        db.delete(record)
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to delete announcement. Please try again later.",
+        )
+
+    return {"message": "Announcement deleted successfully."}

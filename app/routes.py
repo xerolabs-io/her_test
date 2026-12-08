@@ -14,7 +14,7 @@ from app.model import (mailingList, userProfileList, blogList, tagList,
                        verticalList, announcementList)
 from app.schema import (mailCreate, mailResponse, loginResponse, authRequest, userProfile,
                         blogCreate, blogDetailResponse, blogSummaryResponse, paginatedBlogResponse, blogAuthor,
-                        verticalCreate, verticalResponse, announcementCreate, announcementResponse)
+                        verticalCreate, verticalResponse, announcementCreate, announcementResponse, tagResponse, tagCreate)
 
 from firebase_admin import auth, credentials
 
@@ -659,3 +659,103 @@ def delete_announcement(
         )
 
     return {"message": "Announcement deleted successfully."}
+
+@router.post(
+    "/tags",
+    response_model=tagResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+@limiter.limit("20/hour")
+def create_tag(
+    request: Request,
+    payload: tagCreate,
+    current_user: dict = Depends(get_current_user),  # TODO: restrict to admin role before production
+    db: Session = Depends(get_db),
+):
+    if not current_user.get("id"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid session payload.",
+        )
+
+    # 1. Check duplicate tag name (case-insensitive)
+    existing_tag = db.execute(
+        select(tagList).where(func.lower(tagList.name) == payload.name.lower())
+    ).scalar_one_or_none()
+
+    if existing_tag is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Tag with this name already exists.",
+        )
+
+    # 2. Validate vertical IDs if provided
+    found_verticals: list[verticalList] = []
+    if payload.vertical_ids:
+        found_verticals = (
+            db.execute(
+                select(verticalList).where(verticalList.id.in_(payload.vertical_ids))
+            )
+            .scalars()
+            .all()
+        )
+        found_ids = {v.id for v in found_verticals}
+        missing_ids = [str(vid) for vid in payload.vertical_ids if vid not in found_ids]
+        if missing_ids:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unknown vertical ID(s): {', '.join(missing_ids)}",
+            )
+
+    # 3. Create tag & link verticals atomically
+    record = tagList(
+        name=payload.name,
+        verticals=list(found_verticals))
+
+    db.add(record)
+
+    try:
+        db.commit()
+        db.refresh(record)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Tag with this name already exists.",
+        )
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to create tag. Please try again later.",
+        )
+
+    return tagResponse.model_validate(record)
+
+
+@router.get(
+    "/tags",
+    response_model=list[tagResponse],
+    status_code=status.HTTP_200_OK,
+)
+@limiter.limit("60/minute")
+def list_tags(
+    request: Request,
+    v: int | None = Query(default=None, gt=0, description="Optional vertical ID filter."),
+    db: Session = Depends(get_db),
+):
+    db_query = select(tagList)
+    if v is not None:
+        db_query = db_query.where(tagList.verticals.any(verticalList.id == v))
+
+    db_query = db_query.order_by(tagList.name.asc(), tagList.id.asc())
+
+    try:
+        records = db.execute(db_query).scalars().all()
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to fetch tags. Please try again later.",
+        )
+
+    return [tagResponse.model_validate(r) for r in records]

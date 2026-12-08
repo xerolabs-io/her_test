@@ -208,3 +208,30 @@ class announcementResponse(BaseModel):
     desc: str
     date: datetime
     link: str | None = None
+
+class tagCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=64)
+    vertical_ids: list[int] = Field(default_factory=list, max_length=20)
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Tag name cannot be empty or whitespace")
+        return cleaned
+
+    @field_validator("vertical_ids")
+    @classmethod
+    def validate_vertical_ids(cls, values: list[int]) -> list[int]:
+        seen: set[int] = set()
+        unique_ids: list[int] = []
+        for vid in values:
+            if vid <= 0:
+                raise ValueError("Vertical IDs must be positive integers")
+            if vid not in seen:
+                seen.add(vid)
+                unique_ids.append(vid)
+        return unique_ids

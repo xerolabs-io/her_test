@@ -213,7 +213,7 @@ def create_blog(
     requested_lower = [t.lower() for t in payload.tags]
     found_tags = (
         db.execute(
-            select(tagList).where(func.lower(tagList).in_(requested_lower))
+            select(tagList).where(func.lower(tagList.name).in_(requested_lower))
         ).scalars()
         .all()
     )
@@ -264,7 +264,7 @@ def get_blog_by_id(
         # current_user: dict = Depends(get_current_user), un-comment it to add route protection
         db: Session = Depends(get_db),
 ):
-    if blog_id < 0:
+    if blog_id <= 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid blog id."
@@ -295,14 +295,14 @@ def get_blog_by_id(
 
 @router.get(
     "/blogs",
-    response_model=blogSummaryResponse,
+    response_model=paginatedBlogResponse,
     status_code=status.HTTP_200_OK,
 )
-@limiter.limit("10/minute")
+@limiter.limit("60/minute")
 def list_blogs(
         request: Request,
         t: list[str] | None = Query(default=None, description="Filter by tag names."),
-        v: list[str] | None = Query(default=None, description="Filter by vertical id."),
+        v: list[int] | None = Query(default=None, description="Filter by vertical id(s)."),
         author_id: str | None = Query(default=None, min_length=1, max_length=128),
         match: Literal["any", "all"] = Query(
             default="any",
@@ -315,10 +315,21 @@ def list_blogs(
     filters = []
 
     if author_id is not None:
-        filters.append(blogList.author_id == author_id.strip())
+        cleaned_author_id = author_id.strip()
+        if not cleaned_author_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="author_id cannot be empty.",
+            )
+        filters.append(blogList.author_id == cleaned_author_id)
 
-    if v is not None:
-        filters.append(blogList.tags.any(tagList.verticals.any(verticalList.id == v)))
+    if v:
+        if any(vid <= 0 for vid in v):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Vertical IDs must be positive integers.",
+            )
+        filters.append(blogList.tags.any(tagList.verticals.any(verticalList.id.in_(v))))
 
     if t:
         cleaned_tags = list(
@@ -356,6 +367,7 @@ def list_blogs(
         data_query = (
             select(blogList).options(
                 joinedload(blogList.author),
+                selectinload(blogList.tags),
             ).where(*filters)
             .order_by(blogList.created_at.desc(),blogList.id.desc())
             .offset(offset)

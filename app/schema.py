@@ -55,7 +55,6 @@ class tagResponse(BaseModel):
 
     id: int
     name: str
-    vertical_id: int
 
 class verticalResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -67,12 +66,12 @@ class verticalResponse(BaseModel):
     lead: str
     lead_profile: str | None = None
     description: str | None = None
-    tag: list[tagResponse] = []
+    tags: list[tagResponse] = []
 
 class blogAuthor(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    id: int
+    id: str
     name: str | None = None
     student_id: str | None = None
 

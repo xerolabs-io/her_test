@@ -51,7 +51,8 @@ app.add_middleware(
 #API ROUTES
 app.include_router(apiRouter)
 
-@app.api_route("/api/health", methods=["GET", "HEAD"])
+@app.get("/api/health")
+@app.head("/api/health", include_in_schema=False) # for up-time-robot, can be removed later
 def health(db: Session = Depends(get_db)):
     try:
         db.execute(text("SELECT 1"))

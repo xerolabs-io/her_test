@@ -14,7 +14,8 @@ from app.model import (mailingList, userProfileList, blogList, tagList,
                        verticalList, announcementList)
 from app.schema import (mailCreate, mailResponse, loginResponse, authRequest, userProfile,
                         blogCreate, blogDetailResponse, blogSummaryResponse, paginatedBlogResponse, blogAuthor,
-                        verticalCreate, verticalResponse, announcementCreate, announcementResponse, tagResponse, tagCreate)
+                        verticalCreate, verticalResponse, announcementCreate, announcementResponse, tagResponse, tagCreate,
+                        studentVerticalResponse)
 
 from firebase_admin import auth, credentials
 
@@ -759,3 +760,84 @@ def list_tags(
         )
 
     return [tagResponse.model_validate(r) for r in records]
+
+@router.get(
+    "/verticals/{vertical_id}/students",
+    response_model=list[studentVerticalResponse],
+    status_code=status.HTTP_200_OK,
+)
+@limiter.limit("60/minute")
+def list_students_by_vertical(
+    request: Request,
+    vertical_id: int,
+    current_user: dict = Depends(get_current_user),  # uncomment if only logged-in students should view this
+    db: Session = Depends(get_db),
+):
+    if vertical_id <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid vertical id.",
+        )
+
+    try:
+        vertical = db.execute(
+            select(verticalList).where(verticalList.id == vertical_id)
+        ).scalar_one_or_none()
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to fetch vertical. Please try again later.",
+        )
+
+    if vertical is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Vertical not found.",
+        )
+
+    stmt = (
+        select(userProfileList)
+        .where(
+            func.json_contains(
+                userProfileList.verticals,
+                json.dumps(vertical.name),
+            )
+            == 1
+        )
+        .order_by(userProfileList.name.asc())
+    )
+
+    try:
+        students = db.execute(stmt).scalars().all()
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to fetch students. Please try again later.",
+        )
+
+    result: list[studentVerticalResponse] = []
+    for s in students:
+        branch = None
+        year = None
+        if s.student_id:
+            try:
+                parsed = parse_student_id(s.student_id)
+                branch = parsed["branch"]
+                year = parsed["batch"]
+            except ValueError:
+                pass
+
+        result.append(
+            studentVerticalResponse(
+                id=s.id,
+                name=s.name,
+                student_id=s.student_id,
+                email=s.email,
+                branch=branch,
+                year=year,
+                tags=s.tags,
+                verticals=s.verticals,
+            )
+        )
+
+    return result

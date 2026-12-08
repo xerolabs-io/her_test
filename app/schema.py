@@ -235,3 +235,13 @@ class tagCreate(BaseModel):
                 seen.add(vid)
                 unique_ids.append(vid)
         return unique_ids
+
+class studentVerticalResponse(BaseModel):
+    id: str
+    name: str | None = None
+    student_id: str
+    email: str
+    branch: str | None = None
+    year: str | None = None
+    tags: list[str] | None = None
+    verticals: list[str] | None = None

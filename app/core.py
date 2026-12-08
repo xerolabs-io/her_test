@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     APP_ENV: Literal["development", "production"] = "development"
     SECRET_KEY: str = Field(min_length=32)
     DATABASE_URL: str = Field(min_length=10)
-    CORS_ORIGINS: list[str] = ["http://127.0.0.1:8000", "http://localhost:8000"]
+    CORS_ORIGINS: list[str] = ["http://127.0.0.1:8000", "http://localhost:8000", "https://mouktikpanda1648.github.io"]
 
     # for custom google_cloud console auth
     GOOGLE_CLIENT_ID: str = Field(min_length=10)

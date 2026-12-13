@@ -54,6 +54,8 @@ class userProfileList(Base):
 
     public_key: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
 
+    tag_embeddings: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
+
 # many-to-many relationship between blogs and tags
 blogTags = Table(
     "blog_tags",
@@ -188,6 +190,7 @@ class piList(Base):
     email: Mapped[str | None] = mapped_column(
         String(255), unique=True, index=True, nullable=True, default=None
     )
+    tag_embeddings: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
     created_at: Mapped[datetime] = mapped_column(
         DateTime,
         default=lambda: datetime.now(timezone.utc),

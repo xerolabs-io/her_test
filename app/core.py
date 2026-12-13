@@ -33,6 +33,7 @@ class Settings(BaseSettings):
 
     # for custom google_cloud console auth
     GOOGLE_CLIENT_ID: str = Field(min_length=10)
+    GEMINI_API_KEY: str | None = None
 
     # Firebase admin auth details
     SERVICE_ACCOUNT_KEY_PATH: str = Field(

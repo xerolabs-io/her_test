@@ -328,3 +328,6 @@ class piResponse(BaseModel):
     profile_link: str | None = None
     email: str | None = None
     created_at: datetime
+
+class piMatchResponse(piResponse):
+    score: float

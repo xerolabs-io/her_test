@@ -13,13 +13,14 @@ from app.core import limiter, parse_student_id, settings, get_current_user, STUD
 from app.security import verify_signed_request
 from app.db import get_db
 from app.model import (mailingList, userProfileList, blogList, tagList,
-                       verticalList, announcementList)
+                       verticalList, announcementList, piList)
 from app.schema import (mailCreate, mailResponse, loginResponse, authRequest, userProfile,
                         blogCreate, blogDetailResponse, blogSummaryResponse, paginatedBlogResponse, blogAuthor,
                         verticalCreate, verticalResponse, announcementCreate, announcementResponse, tagResponse, tagCreate,
-                        studentVerticalResponse)
+                        studentVerticalResponse, piResponse, piMatchResponse)
 
-from firebase_admin import auth, credentials
+from app.match import normalize_tags, fetch_gemini_embeddings, is_embedding_cache_valid, compute_match_score
+from firebase_admin import auth
 
 from google.oauth2 import id_token as google_id_token
 from google.auth.transport import requests as google_requests
@@ -848,3 +849,136 @@ def list_students_by_vertical(
         )
 
     return result
+
+@router.get(
+    "/match",
+    response_model=list[piMatchResponse],
+    status_code=status.HTTP_200_OK,
+)
+@limiter.limit("30/minute")
+def match_pis(
+    request: Request,
+    accepting_only: bool = Query(default=True),
+    min_score: float = Query(default=0.0, ge=0.0, le=1.0),
+    limit: int = Query(default=20, ge=1, le=50),
+    current_user: dict = Depends(verify_signed_request),
+    db: Session = Depends(get_db),
+):
+    user_id = current_user.get("id")
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid session payload.",
+        )
+
+    student = db.execute(
+        select(userProfileList).where(userProfileList.id == user_id)
+    ).scalar_one_or_none()
+
+    if student is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User profile not found.",
+        )
+
+    student_norm = normalize_tags(student.tags)
+    if not student_norm:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Add research tags to your profile before running matchmaking.",
+        )
+
+    stmt = select(piList)
+    if accepting_only:
+        stmt = stmt.where(piList.accepting == True)
+
+    pis = db.execute(stmt).scalars().all()
+
+    # 1. Find which tags need fresh embeddings (student + any new/edited PIs)
+    tags_to_embed: set[str] = set()
+    student_needs_update = not is_embedding_cache_valid(
+        student.tag_embeddings, student_norm
+    )
+    if student_needs_update:
+        tags_to_embed.update(student_norm)
+
+    pi_norm_map: dict[int, list[str]] = {}
+    stale_pis: list[piList] = []
+
+    for pi in pis:
+        p_norm = normalize_tags(pi.tags)
+        if not p_norm:
+            continue
+        pi_norm_map[pi.id] = p_norm
+        if not is_embedding_cache_valid(pi.tag_embeddings, p_norm):
+            stale_pis.append(pi)
+            tags_to_embed.update(p_norm)
+
+    # 2. Fetch missing embeddings in one batch & persist to DB
+    if tags_to_embed:
+        new_vectors = fetch_gemini_embeddings(sorted(tags_to_embed))
+
+        if student_needs_update:
+            student.tag_embeddings = {
+                "tags": student_norm,
+                "vectors": [new_vectors[t] for t in student_norm],
+            }
+
+        for pi in stale_pis:
+            p_norm = pi_norm_map[pi.id]
+            pi.tag_embeddings = {
+                "tags": p_norm,
+                "vectors": [new_vectors[t] for t in p_norm],
+            }
+
+        try:
+            db.commit()
+        except SQLAlchemyError:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to save tag embeddings.",
+            )
+
+    # 3. Score & sort PIs
+    student_vectors = student.tag_embeddings["vectors"]
+    matches: list[piMatchResponse] = []
+
+    for pi in pis:
+        if pi.id not in pi_norm_map or not pi.tag_embeddings:
+            continue
+        score = compute_match_score(student_vectors, pi.tag_embeddings["vectors"])
+        if score >= min_score:
+            pi_data = piResponse.model_validate(pi).model_dump()
+            matches.append(piMatchResponse(**pi_data, score=score))
+
+    matches.sort(key=lambda m: m.score, reverse=True)
+    return matches[:limit]
+
+
+@router.get(
+    "/pi",
+    response_model=list[piResponse],
+    status_code=status.HTTP_200_OK,
+)
+@limiter.limit("60/minute")
+def list_pis(
+    request: Request,
+    accepting_only: bool | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    db_query = select(piList).order_by(piList.name.asc())
+    if accepting_only is True:
+        stmt = db_query.where(piList.accepting == True)
+    elif accepting_only is False:
+        stmt = db_query.where(piList.accepting == False)
+
+    try:
+        records = db.execute(db_query).scalars().all()
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to fetch PIs. Please try again later.",
+        )
+
+    return [piResponse.model_validate(r) for r in records]

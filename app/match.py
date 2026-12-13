@@ -26,15 +26,16 @@ ALIASES: dict[str, str] = {
 }
 
 
+# normalize single tags
 def normalize_tag(tag: str) -> str:
     cleaned = " ".join(tag.lower().strip().split())
     return ALIASES.get(cleaned, cleaned)
 
-
+# cleans a whole list of tags using normalize_tag
 def normalize_tags(tags: list[str] | None) -> list[str]:
     if not tags:
         return []
-    seen: set[str] = set()
+    seen: set[str] = set() # set creates a collection that dosent allow duplicates
     out: list[str] = []
     for raw in tags:
         if not isinstance(raw, str):
@@ -55,7 +56,7 @@ def is_embedding_cache_valid(cache: dict | None, norm_tags: list[str]) -> bool:
         and len(cache["vectors"]) == len(norm_tags)
     )
 
-
+# normalize the vectors to 1 as stated in code
 def _l2_normalize(vec: list[float]) -> list[float]:
     arr = np.asarray(vec, dtype=np.float32)
     norm = float(np.linalg.norm(arr))

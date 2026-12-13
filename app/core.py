@@ -11,6 +11,11 @@ from slowapi.util import get_remote_address
 import re
 import jwt
 
+import base64
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -131,3 +136,11 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid session token.",
         )
+
+def parse_public_key(public_key_b64: str) -> Ed25519PublicKey:
+    """Decode a base64 SPKI Ed25519 public key (exported by browser Web Crypto API)."""
+    der_bytes = base64.b64decode(public_key_b64.strip(), validate=True)
+    key = serialization.load_der_public_key(der_bytes)
+    if not isinstance(key, Ed25519PublicKey):
+        raise ValueError("Invalid Public Key Format.")
+    return key

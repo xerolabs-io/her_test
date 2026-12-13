@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import DateTime, Integer, String, func, Text, ForeignKey, JSON, Table, Column, Index
+from sqlalchemy import DateTime, Integer, String, func, Text, ForeignKey, JSON, Table, Column, Index, Boolean
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -51,6 +51,8 @@ class userProfileList(Base):
     blogs: Mapped[list["blogList"]] = relationship(
         back_populates="author", cascade="all, delete-orphan"
     )
+
+    public_key: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
 
 # many-to-many relationship between blogs and tags
 blogTags = Table(
@@ -168,3 +170,27 @@ class announcementList(Base):
         nullable=False,
     )
     link: Mapped[str | None] = mapped_column(String(500), nullable=True, default=None)
+
+class piList(Base):
+    __tablename__ = "pi"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(120), index=True, nullable=False)
+    tags: Mapped[list[str] | None] = mapped_column(JSON, nullable=True, default=None)
+    institution: Mapped[str] = mapped_column(String(200), index=True, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    accepting: Mapped[bool] = mapped_column(
+        Boolean, default=True, nullable=False, index=True
+    )
+    profile_link: Mapped[str | None] = mapped_column(
+        String(500), nullable=True, default=None
+    )
+    email: Mapped[str | None] = mapped_column(
+        String(255), unique=True, index=True, nullable=True, default=None
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+        nullable=False,
+    )

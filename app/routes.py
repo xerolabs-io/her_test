@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core import limiter, parse_student_id, settings, get_current_user, STUDENT_EMAIL_REGEX
+from app.security import verify_signed_request
 from app.db import get_db
 from app.model import (mailingList, userProfileList, blogList, tagList,
                        verticalList, announcementList)
@@ -144,25 +145,29 @@ def login_google(
             id=fb_user.uid,
             name=fb_user.display_name,
             email=email,
-            student_id=student_id
+            student_id=student_id,
+            public_key=payload.public_key,
         )
-        db.add(record)
 
-        try:
-            db.commit()
-            db.refresh(record)
-        except IntegrityError:
-            db.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="User already registered"
-            )
-        except SQLAlchemyError:
-            db.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Something went wrong. Please try again later."
-            )
+        db.add(record)
+    else:
+        record.public_key = payload.public_key
+
+    try:
+        db.commit()
+        db.refresh(record)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="User already registered",
+        )
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Something went wrong. Please try again later.",
+        )
 
     # issue the jwt
     session_jwt = jwt.encode(
@@ -190,7 +195,7 @@ def login_google(
 def create_blog(
         request: Request,
         payload: blogCreate,
-        current_user: dict = Depends(get_current_user),
+        current_user: dict = Depends(verify_signed_request),
         db: Session = Depends(get_db)
 ):
     # verification of the user
@@ -413,7 +418,7 @@ def list_blogs(
 @limiter.limit("60/minute")
 def get_my_profile(
         request: Request,
-        current_user: dict = Depends(get_current_user),
+        current_user: dict = Depends(verify_signed_request),
         db: Session = Depends(get_db),
 ):
     user_id = current_user.get("id")
@@ -449,7 +454,7 @@ def get_my_profile(
 def create_vertical(
     request: Request,
     payload: verticalCreate,
-    current_user: dict = Depends(get_current_user),  # TODO: restrict to admin role before production
+    current_user: dict = Depends(verify_signed_request),  # TODO: restrict to admin role before production
     db: Session = Depends(get_db),
 ):
     if not current_user.get("id"):
@@ -556,7 +561,7 @@ def list_verticals(
 def create_announcement(
     request: Request,
     payload: announcementCreate,
-    current_user: dict = Depends(get_current_user),  # TODO: restrict to admin role before production
+    current_user: dict = Depends(verify_signed_request),  # TODO: restrict to admin role before production
     db: Session = Depends(get_db),
 ):
     if not current_user.get("id"):
@@ -619,7 +624,7 @@ def list_announcements(
 def delete_announcement(
     request: Request,
     announcement_id: int,
-    current_user: dict = Depends(get_current_user),  # TODO: restrict to admin role before production
+    current_user: dict = Depends(verify_signed_request),  # TODO: restrict to admin role before production
     db: Session = Depends(get_db),
 ):
     if not current_user.get("id"):
@@ -671,7 +676,7 @@ def delete_announcement(
 def create_tag(
     request: Request,
     payload: tagCreate,
-    current_user: dict = Depends(get_current_user),  # TODO: restrict to admin role before production
+    current_user: dict = Depends(verify_signed_request),  # TODO: restrict to admin role before production
     db: Session = Depends(get_db),
 ):
     if not current_user.get("id"):
@@ -771,7 +776,7 @@ def list_tags(
 def list_students_by_vertical(
     request: Request,
     vertical_id: int,
-    current_user: dict = Depends(get_current_user),  # uncomment if only logged-in students should view this
+    current_user: dict = Depends(verify_signed_request),  # uncomment if only logged-in students should view this
     db: Session = Depends(get_db),
 ):
     if vertical_id <= 0:
@@ -796,7 +801,7 @@ def list_students_by_vertical(
             detail="Vertical not found.",
         )
 
-    stmt = (
+    db_query = (
         select(userProfileList)
         .where(
             func.json_contains(
@@ -809,7 +814,7 @@ def list_students_by_vertical(
     )
 
     try:
-        students = db.execute(stmt).scalars().all()
+        students = db.execute(db_query).scalars().all()
     except SQLAlchemyError:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -817,6 +822,7 @@ def list_students_by_vertical(
         )
 
     result: list[studentVerticalResponse] = []
+
     for s in students:
         branch = None
         year = None

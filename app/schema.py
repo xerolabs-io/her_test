@@ -1,5 +1,6 @@
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator, Field, HttpUrl
+from app.core import parse_public_key
 
 class mailCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -26,6 +27,17 @@ class mailResponse(BaseModel):
 
 class authRequest(BaseModel):
     id_token: str
+    public_key: str = Field(min_length=20, max_length=512)
+
+    @field_validator("public_key")
+    @classmethod
+    def validate_public_key(cls, value: str) -> str:
+        cleaned = value.strip()
+        try:
+            parse_public_key(cleaned)
+        except Exception:
+            raise ValueError("Invalid Public Key Format.")
+        return cleaned
 
 class profileLinkList(BaseModel):
     name:str
@@ -245,3 +257,74 @@ class studentVerticalResponse(BaseModel):
     year: str | None = None
     tags: list[str] | None = None
     verticals: list[str] | None = None
+
+class piCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=2, max_length=120)
+    tags: list[str] | None = Field(default=None, max_length=20)
+    institution: str = Field(min_length=2, max_length=200)
+    description: str | None = Field(default=None, max_length=5000)
+    accepting: bool = True
+    profile_link: HttpUrl | None = None
+    email: EmailStr | None = None
+
+    @field_validator("name", "institution", "description")
+    @classmethod
+    def strip_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Field cannot be empty or whitespace")
+        return cleaned
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email(cls, value: object) -> object:
+        if isinstance(value, str):
+            cleaned = value.strip().lower()
+            if not cleaned:
+                return None
+            if len(cleaned) > 255:
+                raise ValueError("Email address too long")
+            return cleaned
+        return value
+
+    @field_validator("profile_link")
+    @classmethod
+    def validate_profile_link_len(cls, value: HttpUrl | None) -> HttpUrl | None:
+        if value is not None and len(str(value)) > 500:
+            raise ValueError("Profile link must be at most 500 characters")
+        return value
+
+    @field_validator("tags")
+    @classmethod
+    def normalize_tags(cls, values: list[str] | None) -> list[str] | None:
+        if values is None:
+            return None
+        seen: set[str] = set()
+        cleaned_tags: list[str] = []
+        for tag in values:
+            t = tag.strip()
+            if len(t) > 64:
+                raise ValueError(f"Tag '{t}' exceeds 64 characters")
+            key = t.lower()
+            if t and key not in seen:
+                seen.add(key)
+                cleaned_tags.append(t)
+        return cleaned_tags or None
+
+
+class piResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    tags: list[str] | None = None
+    institution: str
+    description: str | None = None
+    accepting: bool
+    profile_link: str | None = None
+    email: str | None = None
+    created_at: datetime

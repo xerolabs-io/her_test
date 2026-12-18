@@ -331,3 +331,69 @@ class piResponse(BaseModel):
 
 class piMatchResponse(piResponse):
     score: float
+
+class profileLinkInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=50)
+    link: HttpUrl
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Link name cannot be empty")
+        return cleaned
+
+    @field_validator("link")
+    @classmethod
+    def validate_link_len(cls, value: HttpUrl) -> HttpUrl:
+        if len(str(value)) > 500:
+            raise ValueError("Link must be at most 500 characters")
+        return value
+
+
+class userProfileUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=2, max_length=100)
+    desc: str | None = Field(default=None, max_length=2000)
+    profile_link: list[profileLinkInput] | None = Field(default=None, max_length=10)
+    tags: list[str] | None = Field(default=None, max_length=20)
+    verticals: list[str] | None = Field(default=None, max_length=10)
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if len(cleaned) < 2:
+            raise ValueError("Name must be at least 2 characters")
+        return cleaned
+
+    @field_validator("desc")
+    @classmethod
+    def strip_desc(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    @field_validator("tags", "verticals")
+    @classmethod
+    def normalize_string_list(cls, values: list[str] | None) -> list[str] | None:
+        if values is None:
+            return None
+        seen: set[str] = set()
+        cleaned_list: list[str] = []
+        for item in values:
+            val = item.strip()
+            if len(val) > 64:
+                raise ValueError(f"Item '{val}' exceeds 64 characters")
+            key = val.lower()
+            if val and key not in seen:
+                seen.add(key)
+                cleaned_list.append(val)
+        return cleaned_list or None

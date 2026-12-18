@@ -17,7 +17,7 @@ from app.model import (mailingList, userProfileList, blogList, tagList,
 from app.schema import (mailCreate, mailResponse, loginResponse, authRequest, userProfile,
                         blogCreate, blogDetailResponse, blogSummaryResponse, paginatedBlogResponse, blogAuthor,
                         verticalCreate, verticalResponse, announcementCreate, announcementResponse, tagResponse, tagCreate,
-                        studentVerticalResponse, piResponse, piMatchResponse)
+                        studentVerticalResponse, piResponse, piMatchResponse, userProfileUpdate)
 
 from app.match import normalize_tags, fetch_gemini_embeddings, is_embedding_cache_valid, compute_match_score
 from firebase_admin import auth
@@ -442,6 +442,105 @@ def get_my_profile(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User profile not found."
+        )
+
+    return userProfile.model_validate(record)
+
+@router.patch(
+    "/auth/me",
+    response_model=userProfile,
+    status_code=status.HTTP_200_OK,
+)
+@limiter.limit("20/minute")
+def update_my_profile(
+    request: Request,
+    payload: userProfileUpdate,
+    current_user: dict = Depends(verify_signed_request),
+    db: Session = Depends(get_db),
+):
+    user_id = current_user.get("id")
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+        )
+
+    updates = payload.model_dump(exclude_unset=True)
+    if not updates:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No fields provided to update.",
+        )
+
+    # Reject explicit null for `name` since user_profiles.name is NOT NULL
+    if "name" in updates and updates["name"] is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Name cannot be null.",
+        )
+
+    try:
+        record = db.execute(
+            select(userProfileList).where(userProfileList.id == user_id)
+        ).scalar_one_or_none()
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to fetch user profile. Please try again later.",
+        )
+
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User profile not found.",
+        )
+
+    # Validate & canonicalize verticals against the verticals table
+    if "verticals" in updates and updates["verticals"] is not None:
+        req_lower = [v.lower() for v in updates["verticals"]]
+
+        found_verticals = (
+            db.execute(
+                select(verticalList).where(func.lower(verticalList.name).in_(req_lower))
+            )
+            .scalars()
+            .all()
+        )
+
+        found_map = {v.name.lower(): v.name for v in found_verticals}
+
+        missing = [v for v in updates["verticals"] if v.lower() not in found_map]
+
+        if missing:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unknown vertical(s): {', '.join(missing)}",
+            )
+
+        updates["verticals"] = [found_map[v.lower()] for v in updates["verticals"]]
+
+    # Serialize profile_link HttpUrl items to plain strings for MySQL JSON
+    if "profile_link" in updates and updates["profile_link"] is not None:
+        updates["profile_link"] = [
+            {"name": item["name"], "link": str(item["link"])}
+            for item in updates["profile_link"]
+        ]
+
+    # Reset cached embeddings if tags changed so /api/pi/match refreshes cleanly
+    if "tags" in updates and updates["tags"] != record.tags:
+        record.tag_embeddings = None
+
+    for field, value in updates.items():
+        setattr(record, field, value)
+
+    try:
+        db.commit()
+        db.refresh(record)
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to update profile. Please try again later.",
         )
 
     return userProfile.model_validate(record)

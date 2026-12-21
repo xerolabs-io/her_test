@@ -964,6 +964,7 @@ def list_students_by_vertical(
     db_query = (
         select(userProfileList)
         .where(
+            userProfileList.is_core == True,
             func.json_contains(
                 userProfileList.verticals,
                 json.dumps(vertical.name),

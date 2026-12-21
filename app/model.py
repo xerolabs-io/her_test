@@ -52,6 +52,10 @@ class userProfileList(Base):
         back_populates="author", cascade="all, delete-orphan"
     )
 
+    is_core: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False, index=True
+    )
+
     public_key: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
 
     tag_embeddings: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)

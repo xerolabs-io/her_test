@@ -1,6 +1,7 @@
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator, Field, HttpUrl
 from app.core import parse_public_key
+from typing import Any
 
 class mailCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -409,3 +410,42 @@ class resourceResponse(BaseModel):
     icon_name: str
     link: str
     gradient: str
+
+class piMatchRequestCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    pi_id: int = Field(gt=0)
+    request_details: dict[str, Any] | str | None = None
+
+    @field_validator("request_details")
+    @classmethod
+    def validate_request_details(
+        cls, value: dict[str, Any] | str | None
+    ) -> dict[str, Any] | str | None:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            cleaned = value.strip()
+            if not cleaned:
+                return None
+            if len(cleaned) > 5000:
+                raise ValueError("request_details must be at most 5000 characters")
+            return cleaned
+        if len(value) == 0:
+            return None
+        if len(str(value)) > 5000:
+            raise ValueError("request_details payload is too large")
+        return value
+
+
+class piMatchRequestResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    user_id: str
+    user_student_id: str
+    pi_id: int
+    pi_name: str
+    request_details: dict[str, Any] | str | None = None
+    status: str
+    created_at: datetime

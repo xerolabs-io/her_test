@@ -208,3 +208,37 @@ class resourceList(Base):
     icon_name: Mapped[str] = mapped_column(String(100), nullable=False)
     link: Mapped[str] = mapped_column(String(500), nullable=False)
     gradient: Mapped[str] = mapped_column(String(255), nullable=False)
+
+class piMatchRequestList(Base):
+    __tablename__ = "pi_match_requests"
+    __table_args__ = (
+        Index("ix_pi_req_user_pi_status", "user_id", "pi_id", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(
+        String(128),
+        ForeignKey("user_profiles.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    user_student_id: Mapped[str] = mapped_column(String(50), nullable=False)
+    pi_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("pi.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    pi_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    request_details: Mapped[dict | str | None] = mapped_column(
+        JSON, nullable=True, default=None
+    )
+    status: Mapped[str] = mapped_column(
+        String(20), default="pending", nullable=False, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+        nullable=False,
+    )

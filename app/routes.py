@@ -13,11 +13,11 @@ from app.core import limiter, parse_student_id, settings, get_current_user, STUD
 from app.security import verify_signed_request
 from app.db import get_db
 from app.model import (mailingList, userProfileList, blogList, tagList,
-                       verticalList, announcementList, piList, resourceList)
+                       verticalList, announcementList, piList, resourceList, piMatchRequestList)
 from app.schema import (mailCreate, mailResponse, loginResponse, authRequest, userProfile,
                         blogCreate, blogDetailResponse, blogSummaryResponse, paginatedBlogResponse, blogAuthor,
                         verticalCreate, verticalResponse, announcementCreate, announcementResponse, tagResponse, tagCreate,
-                        studentVerticalResponse, piResponse, piMatchResponse, userProfileUpdate, resourceResponse)
+                        studentVerticalResponse, piResponse, piMatchResponse, userProfileUpdate, resourceResponse, piMatchRequestCreate, piMatchRequestResponse)
 
 from app.match import normalize_tags, fetch_gemini_embeddings, is_embedding_cache_valid, compute_match_score
 from firebase_admin import auth
@@ -1081,6 +1081,127 @@ def list_pis(
         )
 
     return [piResponse.model_validate(r) for r in records]
+
+@router.post(
+    "/pi/requests",
+    response_model=piMatchRequestResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+@limiter.limit("10/hour")
+def create_pi_match_request(
+    request: Request,
+    payload: piMatchRequestCreate,
+    current_user: dict = Depends(verify_signed_request),
+    db: Session = Depends(get_db),
+):
+    user_id = current_user.get("id")
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid session payload.",
+        )
+
+    # 1. Load student & PI from DB (never trust student_id or pi_name from client)
+    student = db.execute(
+        select(userProfileList).where(userProfileList.id == user_id)
+    ).scalar_one_or_none()
+    if student is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User profile not found.",
+        )
+
+    pi = db.execute(
+        select(piList).where(piList.id == payload.pi_id)
+    ).scalar_one_or_none()
+    if pi is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="PI not found.",
+        )
+
+    if not pi.accepting:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This PI is currently not accepting student requests.",
+        )
+
+    # there are three types of status for now ->
+    #     1. pending
+    #     2. forwarded
+    #     3. rejected
+
+    # 2. Prevent duplicate pending requests from the same student to the same PI
+    existing = db.execute(
+        select(piMatchRequestList).where(
+            piMatchRequestList.user_id == student.id,
+            piMatchRequestList.pi_id == pi.id,
+            piMatchRequestList.status == "pending",
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="You already have a pending request for this PI.",
+        )
+
+    # 3. Store request for admin review
+    record = piMatchRequestList(
+        user_id=student.id,
+        user_student_id=student.student_id,
+        pi_id=pi.id,
+        pi_name=pi.name,
+        request_details=payload.request_details,
+        status="pending",
+    )
+    db.add(record)
+
+    try:
+        db.commit()
+        db.refresh(record)
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to submit request. Please try again later.",
+        )
+
+    return piMatchRequestResponse.model_validate(record)
+
+
+@router.get(
+    "/pi/requests/me",
+    response_model=list[piMatchRequestResponse],
+    status_code=status.HTTP_200_OK,
+)
+@limiter.limit("60/minute")
+def list_my_pi_requests(
+    request: Request,
+    current_user: dict = Depends(verify_signed_request),
+    db: Session = Depends(get_db),
+):
+    user_id = current_user.get("id")
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid session payload.",
+        )
+
+    db_query = (
+        select(piMatchRequestList)
+        .where(piMatchRequestList.user_id == user_id)
+        .order_by(piMatchRequestList.created_at.desc(), piMatchRequestList.id.desc())
+    )
+
+    try:
+        records = db.execute(db_query).scalars().all()
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to fetch your requests. Please try again later.",
+        )
+
+    return [piMatchRequestResponse.model_validate(r) for r in records]
 
 @router.get(
     "/resources",

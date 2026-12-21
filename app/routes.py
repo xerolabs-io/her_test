@@ -302,6 +302,65 @@ def get_blog_by_id(
 
     return blogDetailResponse.model_validate(record)
 
+@router.delete(
+    "/blogs/{blog_id}",
+    status_code=status.HTTP_200_OK,
+)
+@limiter.limit("20/hour")
+def delete_blog(
+    request: Request,
+    blog_id: int,
+    current_user: dict = Depends(verify_signed_request),
+    db: Session = Depends(get_db),
+):
+    user_id = current_user.get("id")
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid session payload.",
+        )
+
+    if blog_id <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid blog id.",
+        )
+
+    try:
+        record = db.execute(
+            select(blogList).where(blogList.id == blog_id)
+        ).scalar_one_or_none()
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to fetch blog. Please try again later.",
+        )
+
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Blog not found.",
+        )
+
+    # Ensure only the blog's author can delete it
+    if record.author_id != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not authorized to delete this blog.",
+        )
+
+    try:
+        db.delete(record)
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to delete blog. Please try again later.",
+        )
+
+    return {"message": "Blog deleted successfully."}
+
 @router.get(
     "/blogs",
     response_model=paginatedBlogResponse,

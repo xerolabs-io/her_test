@@ -13,11 +13,11 @@ from app.core import limiter, parse_student_id, settings, get_current_user, STUD
 from app.security import verify_signed_request
 from app.db import get_db
 from app.model import (mailingList, userProfileList, blogList, tagList,
-                       verticalList, announcementList, piList)
+                       verticalList, announcementList, piList, resourceList)
 from app.schema import (mailCreate, mailResponse, loginResponse, authRequest, userProfile,
                         blogCreate, blogDetailResponse, blogSummaryResponse, paginatedBlogResponse, blogAuthor,
                         verticalCreate, verticalResponse, announcementCreate, announcementResponse, tagResponse, tagCreate,
-                        studentVerticalResponse, piResponse, piMatchResponse, userProfileUpdate)
+                        studentVerticalResponse, piResponse, piMatchResponse, userProfileUpdate, resourceResponse)
 
 from app.match import normalize_tags, fetch_gemini_embeddings, is_embedding_cache_valid, compute_match_score
 from firebase_admin import auth
@@ -1081,3 +1081,25 @@ def list_pis(
         )
 
     return [piResponse.model_validate(r) for r in records]
+
+@router.get(
+    "/resources",
+    response_model=list[resourceResponse],
+    status_code=status.HTTP_200_OK,
+)
+@limiter.limit("60/minute")
+def list_resources(
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    db_query = select(resourceList).order_by(resourceList.id.asc())
+
+    try:
+        records = db.execute(db_query).scalars().all()
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to fetch resources. Please try again later.",
+        )
+
+    return [resourceResponse.model_validate(r) for r in records]

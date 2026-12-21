@@ -399,3 +399,13 @@ class userProfileUpdate(BaseModel):
                 seen.add(key)
                 cleaned_list.append(val)
         return cleaned_list or None
+
+class resourceResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    desc: str
+    icon_name: str
+    link: str
+    gradient: str

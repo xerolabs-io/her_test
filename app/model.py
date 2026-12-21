@@ -198,3 +198,13 @@ class piList(Base):
         server_default=func.now(),
         nullable=False,
     )
+
+class resourceList(Base):
+    __tablename__ = "resources"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(150), index=True, nullable=False)
+    desc: Mapped[str] = mapped_column("description", Text, nullable=False)
+    icon_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    link: Mapped[str] = mapped_column(String(500), nullable=False)
+    gradient: Mapped[str] = mapped_column(String(255), nullable=False)

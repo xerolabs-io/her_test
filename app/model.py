@@ -179,6 +179,7 @@ class piList(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String(120), index=True, nullable=False)
     tags: Mapped[list[str] | None] = mapped_column(JSON, nullable=True, default=None)
+    vertical: Mapped[list[str] | None] = mapped_column(JSON, nullable=True, default=None)
     institution: Mapped[str] = mapped_column(String(200), index=True, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
     accepting: Mapped[bool] = mapped_column(

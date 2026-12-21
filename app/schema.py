@@ -263,6 +263,7 @@ class piCreate(BaseModel):
 
     name: str = Field(min_length=2, max_length=120)
     tags: list[str] | None = Field(default=None, max_length=20)
+    vertical: list[str] | None = Field(default=None, max_length=10)
     institution: str = Field(min_length=2, max_length=200)
     description: str | None = Field(default=None, max_length=5000)
     accepting: bool = True
@@ -298,22 +299,22 @@ class piCreate(BaseModel):
             raise ValueError("Profile link must be at most 500 characters")
         return value
 
-    @field_validator("tags")
+    @field_validator("tags", "vertical")
     @classmethod
     def normalize_tags(cls, values: list[str] | None) -> list[str] | None:
         if values is None:
             return None
         seen: set[str] = set()
-        cleaned_tags: list[str] = []
-        for tag in values:
-            t = tag.strip()
-            if len(t) > 64:
-                raise ValueError(f"Tag '{t}' exceeds 64 characters")
-            key = t.lower()
-            if t and key not in seen:
+        cleaned_list: list[str] = []
+        for item in values:
+            val = item.strip()
+            if len(val) > 64:
+                raise ValueError(f"Item '{val}' exceeds 64 characters")
+            key = val.lower()
+            if val and key not in seen:
                 seen.add(key)
-                cleaned_tags.append(t)
-        return cleaned_tags or None
+                cleaned_list.append(val)
+        return cleaned_list or None
 
 
 class piResponse(BaseModel):
@@ -322,6 +323,7 @@ class piResponse(BaseModel):
     id: int
     name: str
     tags: list[str] | None = None
+    vertical: list[str] | None = None
     institution: str
     description: str | None = None
     accepting: bool

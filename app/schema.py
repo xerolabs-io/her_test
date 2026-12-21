@@ -449,3 +449,15 @@ class piMatchRequestResponse(BaseModel):
     request_details: dict[str, Any] | str | None = None
     status: str
     created_at: datetime
+
+class publicUserProfile(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str | None = None
+    student_id: str
+    desc: str | None = None
+    profile_link: list[profileLinkList] | None = None
+    tags: list[str] | None = None
+    verticals: list[str] | None = None
+    created_at: datetime

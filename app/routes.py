@@ -17,7 +17,8 @@ from app.model import (mailingList, userProfileList, blogList, tagList,
 from app.schema import (mailCreate, mailResponse, loginResponse, authRequest, userProfile,
                         blogCreate, blogDetailResponse, blogSummaryResponse, paginatedBlogResponse, blogAuthor,
                         verticalCreate, verticalResponse, announcementCreate, announcementResponse, tagResponse, tagCreate,
-                        studentVerticalResponse, piResponse, piMatchResponse, userProfileUpdate, resourceResponse, piMatchRequestCreate, piMatchRequestResponse)
+                        studentVerticalResponse, piResponse, piMatchResponse, userProfileUpdate, resourceResponse, piMatchRequestCreate,
+                        piMatchRequestResponse, publicUserProfile)
 
 from app.match import normalize_tags, fetch_gemini_embeddings, is_embedding_cache_valid, compute_match_score
 from firebase_admin import auth
@@ -1224,3 +1225,49 @@ def list_resources(
         )
 
     return [resourceResponse.model_validate(r) for r in records]
+
+@router.get(
+    "/users/{student_id}",
+    response_model=publicUserProfile,
+    status_code=status.HTTP_200_OK,
+)
+@limiter.limit("60/minute")
+def get_user_by_student_id(
+    request: Request,
+    student_id: str,
+    current_user: dict = Depends(verify_signed_request),  # uncomment if profiles should be login-only
+    db: Session = Depends(get_db),
+):
+    cleaned_id = student_id.strip().upper()
+    if not cleaned_id or len(cleaned_id) > 50:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid student id.",
+        )
+
+    try:
+        record = db.execute(
+            select(userProfileList).where(userProfileList.student_id == cleaned_id)
+        ).scalar_one_or_none()
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to fetch user profile. Please try again later.",
+        )
+
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Student not found.",
+        )
+
+    return publicUserProfile(
+        id=record.id,
+        name=record.name,
+        student_id=record.student_id,
+        desc=record.desc,
+        profile_link=record.profile_link,
+        tags=record.tags,
+        verticals=record.verticals,
+        created_at=record.created_at,
+    )

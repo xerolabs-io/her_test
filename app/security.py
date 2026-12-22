@@ -52,7 +52,7 @@ async def verify_signed_request(
             detail="Invalid timestamp header.",
         )
 
-    if len(nonce) > 128:
+    if not nonce.strip() or len(nonce) > 128:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid nonce.",
@@ -65,13 +65,11 @@ async def verify_signed_request(
         )
 
 
-    _prune_nonces(now)
     if nonce in _USED_NONCES and _USED_NONCES[nonce] > now:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Replay detected: nonce already used.",
         )
-    _USED_NONCES[nonce] = now + 120
 
     user_row = db.execute(
         select(userProfileList).where(userProfileList.id == user_id)
@@ -98,5 +96,8 @@ async def verify_signed_request(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid digital signature.",
         )
+
+    _prune_nonces(now)
+    _USED_NONCES[nonce] = now + 120
 
     return current_user

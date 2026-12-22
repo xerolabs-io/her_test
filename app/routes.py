@@ -1018,50 +1018,40 @@ def list_students_by_vertical(
 @limiter.limit("30/minute")
 def match_pis(
     request: Request,
+    t: list[str] = Query(..., min_length=1, max_length=20, description="Research tags from frontend"),
     accepting_only: bool = Query(default=True),
     min_score: float = Query(default=0.0, ge=0.0, le=1.0),
     limit: int = Query(default=20, ge=1, le=50),
     current_user: dict = Depends(verify_signed_request),
     db: Session = Depends(get_db),
 ):
-    user_id = current_user.get("id")
-    if not user_id:
+    if not current_user.get("id"):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid session payload.",
         )
 
-    student = db.execute(
-        select(userProfileList).where(userProfileList.id == user_id)
-    ).scalar_one_or_none()
-
-    if student is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="User profile not found.",
-        )
-
-    student_norm = normalize_tags(student.tags)
-    if not student_norm:
+    request_norm = normalize_tags(t)
+    if not request_norm:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Add research tags to your profile before running matchmaking.",
+            detail="Provide at least one valid research tag.",
         )
 
     stmt = select(piList)
     if accepting_only:
         stmt = stmt.where(piList.accepting == True)
 
-    pis = db.execute(stmt).scalars().all()
+    try:
+        pis = db.execute(stmt).scalars().all()
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to fetch PIs. Please try again later.",
+        )
 
-    # 1. Find which tags need fresh embeddings (student + any new/edited PIs)
-    tags_to_embed: set[str] = set()
-    student_needs_update = not is_embedding_cache_valid(
-        student.tag_embeddings, student_norm
-    )
-    if student_needs_update:
-        tags_to_embed.update(student_norm)
-
+    # 1. Embed the incoming request tags + any new/edited PI tags in one batch
+    tags_to_embed: set[str] = set(request_norm)
     pi_norm_map: dict[int, list[str]] = {}
     stale_pis: list[piList] = []
 
@@ -1074,21 +1064,15 @@ def match_pis(
             stale_pis.append(pi)
             tags_to_embed.update(p_norm)
 
-    # 2. Fetch missing embeddings in one batch & persist to DB
-    if tags_to_embed:
-        new_vectors = fetch_gemini_embeddings(sorted(tags_to_embed))
+    new_vectors = fetch_gemini_embeddings(sorted(tags_to_embed))
 
-        if student_needs_update:
-            student.tag_embeddings = {
-                "tags": student_norm,
-                "vectors": [new_vectors[t] for t in student_norm],
-            }
-
+    # 2. Persist updated PI embeddings only if any PI was missing/stale
+    if stale_pis:
         for pi in stale_pis:
             p_norm = pi_norm_map[pi.id]
             pi.tag_embeddings = {
                 "tags": p_norm,
-                "vectors": [new_vectors[t] for t in p_norm],
+                "vectors": [new_vectors[tag] for tag in p_norm],
             }
 
         try:
@@ -1097,17 +1081,17 @@ def match_pis(
             db.rollback()
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Failed to save tag embeddings.",
+                detail="Failed to save PI tag embeddings.",
             )
 
-    # 3. Score & sort PIs
-    student_vectors = student.tag_embeddings["vectors"]
+    # 3. Score & sort PIs against the request tags
+    request_vectors = [new_vectors[tag] for tag in request_norm]
     matches: list[piMatchResponse] = []
 
     for pi in pis:
         if pi.id not in pi_norm_map or not pi.tag_embeddings:
             continue
-        score = compute_match_score(student_vectors, pi.tag_embeddings["vectors"])
+        score = compute_match_score(request_vectors, pi.tag_embeddings["vectors"])
         if score >= min_score:
             pi_data = piResponse.model_validate(pi).model_dump()
             matches.append(piMatchResponse(**pi_data, score=score))
@@ -1129,9 +1113,9 @@ def list_pis(
 ):
     db_query = select(piList).order_by(piList.name.asc())
     if accepting_only is True:
-        stmt = db_query.where(piList.accepting == True)
+        db_query = db_query.where(piList.accepting == True)
     elif accepting_only is False:
-        stmt = db_query.where(piList.accepting == False)
+        db_query = db_query.where(piList.accepting == False)
 
     try:
         records = db.execute(db_query).scalars().all()

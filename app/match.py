@@ -97,7 +97,13 @@ def fetch_gemini_embeddings(texts: list[str]) -> dict[str, list[float]]:
                 ]
             }
 
-            resp = client.post(GEMINI_EMBED_URL, headers=headers, json=payload)
+            try:
+                resp = client.post(GEMINI_EMBED_URL, headers=headers, json=payload)
+            except httpx.HTTPError:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Failed to reach Gemini API for tag embeddings.",
+                )
 
             if resp.status_code != 200:
                 raise HTTPException(

@@ -936,7 +936,7 @@ def list_tags(
 def list_students_by_vertical(
     request: Request,
     vertical_id: int,
-    current_user: dict = Depends(verify_signed_request),  # uncomment if only logged-in students should view this
+    #current_user: dict = Depends(verify_signed_request),  # uncomment if only logged-in students should view this
     db: Session = Depends(get_db),
 ):
     if vertical_id <= 0:

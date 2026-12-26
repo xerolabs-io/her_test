@@ -143,11 +143,18 @@ def login_google(
     ).scalar_one_or_none()
 
     if record is None:
+        default_branch = None
+        try:
+            default_branch = parse_student_id(student_id)["branch"]
+        except ValueError:
+            pass
+
         record = userProfileList(
             id=fb_user.uid,
             name=fb_user.display_name,
             email=email,
             student_id=student_id,
+            branch=default_branch,
             public_key=payload.public_key,
         )
 
@@ -985,12 +992,13 @@ def list_students_by_vertical(
     result: list[studentVerticalResponse] = []
 
     for s in students:
-        branch = None
+        branch = s.branch
         year = None
         if s.student_id:
             try:
                 parsed = parse_student_id(s.student_id)
-                branch = parsed["branch"]
+                if not branch:
+                    branch = parsed["branch"]
                 year = parsed["batch"]
             except ValueError:
                 pass
@@ -1309,6 +1317,7 @@ def get_user_by_student_id(
         id=record.id,
         name=record.name,
         student_id=record.student_id,
+        branch=record.branch,
         desc=record.desc,
         profile_link=record.profile_link,
         tags=record.tags,

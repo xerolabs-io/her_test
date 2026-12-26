@@ -30,6 +30,7 @@ class userProfileList(Base):
     )
 
     student_id: Mapped[str | None] = mapped_column(String(50), nullable=False)
+    branch: Mapped[str | None] = mapped_column(String(50), nullable=True, default=None)
 
     desc: Mapped[str | None] = mapped_column("description", Text, nullable=True)
     profile_link: Mapped[list[dict[str, str]] | None] = mapped_column(JSON, nullable=True, default=None)

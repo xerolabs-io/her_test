@@ -51,6 +51,7 @@ class userProfile(BaseModel):
     name: str | None = None
     email: str
     student_id: str
+    branch: str | None = None
     desc: str | None = None
     profile_link: list[profileLinkList] | None = None
     tags: list[str] | None = None
@@ -361,6 +362,7 @@ class userProfileUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, min_length=2, max_length=100)
+    branch: str | None = Field(default=None, max_length=50)
     desc: str | None = Field(default=None, max_length=2000)
     profile_link: list[profileLinkInput] | None = Field(default=None, max_length=10)
     tags: list[str] | None = Field(default=None, max_length=20)
@@ -376,7 +378,7 @@ class userProfileUpdate(BaseModel):
             raise ValueError("Name must be at least 2 characters")
         return cleaned
 
-    @field_validator("desc")
+    @field_validator("desc", "branch")
     @classmethod
     def strip_desc(cls, value: str | None) -> str | None:
         if value is None:
@@ -456,6 +458,7 @@ class publicUserProfile(BaseModel):
     id: str
     name: str | None = None
     student_id: str
+    branch: str | None = None
     desc: str | None = None
     profile_link: list[profileLinkList] | None = None
     tags: list[str] | None = None
